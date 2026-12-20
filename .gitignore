@@ -13,3 +13,6 @@ yarn-error.log*
 .antigravity/
 brain/
 *.js.map
+
+backend/smartpark.sqlite*
+backend/.env

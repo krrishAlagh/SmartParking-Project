@@ -534,7 +534,7 @@
     </div>
 
     <div id="toast-container"></div>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <script src="js/qrcode.min.js"></script>
     <script src="js/config.js"></script>
     <script src="js/api.js"></script>
     <script src="js/ui.js"></script>
@@ -560,7 +560,7 @@
 
             // Resume Booking Check
             const pending = JSON.parse(localStorage.getItem('pending_booking'));
-            if (pending && pending.zoneId) {
+            if (pending?.data?.zoneId) {
                 const urlParams = new URLSearchParams(window.location.search);
                 const shouldAutoResume = urlParams.get('trigger') === 'resume';
 
@@ -580,7 +580,7 @@
             const today = new Date().toISOString().split('T')[0];
             const dateInput = document.getElementById('book-date');
             if (dateInput) {
-                dateInput.value = today;
+                if (!dateInput.value) dateInput.value = today;
                 dateInput.min = today;
             }
 
@@ -779,10 +779,11 @@
 
             // Restore inputs if on step 2
             if (currentStep >= 2) {
+                const savedDuration = bookingData.duration;
                 setBookingType(bookingType);
                 if (bookingData.date) document.getElementById('book-date').value = bookingData.date;
                 if (bookingData.startTime) document.getElementById('book-start').value = bookingData.startTime;
-                if (bookingData.duration) document.getElementById('book-duration').value = bookingData.duration;
+                if (bookingType === 'hourly') document.getElementById('book-duration').value = savedDuration;
             }
 
             // Update UI to current step
@@ -824,12 +825,16 @@
         async function processBooking() {
             const btn = document.getElementById('next-btn');
 
+            if (btn.disabled) return;
+            btn.disabled = true;
+            await initWallet();
             // Client-side balance check
             const currentBalance = parseFloat(document.getElementById('booking-wallet-balance').textContent.replace('₹', ''));
             if (currentBalance < bookingData.totalPrice) {
                 showToast('Insufficient wallet balance. Please Top Up.', 'error');
                 // Highlight Top Up button
                 const topUpBtn = document.querySelector('.wallet-status button');
+                btn.disabled = false;
                 topUpBtn.style.animation = 'pulse 0.5s ease 2';
                 return;
             }

@@ -43,6 +43,11 @@ const Violation = sequelize.define('Violation', {
     defaultValue: false,
     field: 'resolved'
   },
+  collectedAmount: {
+    type: DataTypes.DECIMAL(10, 2),
+    field: 'collected_amount',
+    allowNull: true
+  },
   resolvedAt: {
     type: DataTypes.DATE,
     field: 'resolved_at'

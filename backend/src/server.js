@@ -4,8 +4,8 @@
  * Updated: Fixed ValidOfficerBadge schema
  */
 
-const app = require('./app');
 const config = require('./config/env');
+const app = require('./app');
 const { testConnection, sequelize } = require('./config/database');
 
 // Handle uncaught exceptions
@@ -75,12 +75,13 @@ const startServer = async () => {
     
     console.log(`⏳ Attempting to bind to PORT: ${PORT}`);
     
-    server = app.listen(PORT, '0.0.0.0', () => {
+    if (process.env.SQLITE_STORAGE) await seedDatabase();
+    server = app.listen(PORT, process.env.SQLITE_STORAGE ? '127.0.0.1' : '0.0.0.0', () => {
       console.log('✅ Server bound successfully!');
       
       // Seed Data in Background AFTER server is listening
       // This prevents 'require' blocking or DB slow-down from killing deployment
-      seedDatabase().catch(err => console.error('❌ Seeding failed:', err));
+      if (!process.env.SQLITE_STORAGE) seedDatabase().catch(err => console.error('❌ Seeding failed:', err));
       
       console.log('');
       console.log('🚀 ============================================');
@@ -162,7 +163,14 @@ const seedDatabase = async () => {
         
         console.log('🔄 Checking/Creating database tables...');
         // Sync all models (creates tables if they don't exist and updates columns)
-        await sequelize.sync({ alter: true });
+        await sequelize.sync(process.env.SQLITE_STORAGE ? {} : { alter: true });
+        if (process.env.SQLITE_STORAGE) {
+          const schema = sequelize.getQueryInterface();
+          const columns = await schema.describeTable('violations');
+          if (!columns.collected_amount) {
+            await schema.addColumn('violations', 'collected_amount', { type: require('sequelize').DataTypes.DECIMAL(10, 2), allowNull: true });
+          }
+        }
         console.log('✅ Database tables ready');
         
         // 1. Users Check
@@ -224,6 +232,7 @@ const seedDatabase = async () => {
         }
 
     } catch (error) {
+        if (process.env.SQLITE_STORAGE) throw error;
         console.error('❌ Background Seeding Error:', error);
     }
 };

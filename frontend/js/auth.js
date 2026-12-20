@@ -85,7 +85,10 @@ async function handleLogin(event) {
         updateUIForUser(result.data.user);
         
         // Refresh session state
-        if (typeof init === 'function') init();
+        if (typeof init === 'function') {
+            currentUser = result.data.user;
+            await Promise.all([loadParkingZones(), loadViolations()]);
+        }
         else setTimeout(() => location.reload(), 1000);
 
     } catch (error) {

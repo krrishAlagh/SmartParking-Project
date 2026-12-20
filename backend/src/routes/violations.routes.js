@@ -122,8 +122,11 @@ router.post('/', authenticate, authorize('admin', 'officer'), async (req, res, n
       });
     }
     
-    const penaltyPerVehicle = zone.penaltyPerVehicle || 500;
+    const penaltyPerVehicle = zone.penaltyPerVehicle ?? 500;
     const contractorLimit = zone.contractorLimit || 0;
+    if (!Number.isInteger(Number(excessVehicles)) || Number(excessVehicles) <= 0) {
+      return res.status(400).json({ success: false, error: 'Enter a positive whole number of excess vehicles' });
+    }
     const penaltyAmount = excessVehicles * penaltyPerVehicle;
     const severity = excessVehicles > contractorLimit * 0.3 ? 'critical' : 'warning';
     
@@ -174,7 +177,7 @@ router.put('/:id', authenticate, authorize('admin', 'officer'), async (req, res,
       const zoneId = violation.zoneId;
       const zone = await ParkingZone.findByPk(zoneId);
       if (zone) {
-        const penaltyPerVehicle = zone.penaltyPerVehicle || 500;
+        const penaltyPerVehicle = zone.penaltyPerVehicle ?? 500;
         inputData.penaltyAmount = excessVehicles * penaltyPerVehicle;
       }
     }
@@ -220,6 +223,7 @@ router.get('/stats/summary', authenticate, authorize('admin', 'officer'), async 
     const stats = await Violation.findAll({
       attributes: [
         [sequelize.fn('COUNT', sequelize.col('id')), 'totalViolations'],
+        [sequelize.fn('SUM', sequelize.col('collected_amount')), 'totalCollected'],
         [sequelize.fn('SUM', sequelize.col('penalty_amount')), 'totalPenaltyAmount'],
         [sequelize.fn('SUM', sequelize.col('excess_vehicles')), 'totalExcessVehicles'],
         [sequelize.literal("COUNT(CASE WHEN resolved = 0 THEN 1 END)"), 'pendingViolations'],

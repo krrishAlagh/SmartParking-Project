@@ -76,10 +76,10 @@ async function fetchWeather() {
             const w = data.current_weather;
             document.getElementById('temperature').textContent = `${w.temperature}°C`;
             document.getElementById('wind-speed').textContent = `${w.windspeed} km/h`;
-            document.getElementById('weather-desc').textContent = 'Delhi Clear Sky';
+            document.getElementById('weather-desc').textContent = 'Delhi · Latest conditions';
         }
     } catch (e) {
-        console.error('Weather fail');
+        document.getElementById('weather-desc').textContent = 'Weather unavailable';
     }
 }
 
@@ -230,7 +230,7 @@ function updateUIForUser(user) {
     }
     
     // Show zone actions to contractors too
-    if (user.role === 'contractor') {
+    if (user.role === 'contractor' || user.role === 'admin') {
         const zoneActions = document.getElementById('admin-zone-actions');
         if (zoneActions) zoneActions.style.display = 'block';
     }

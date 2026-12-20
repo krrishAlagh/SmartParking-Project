@@ -2,7 +2,10 @@
 async function fetchAPI(endpoint, options = {}) {
     const headers = { 'Content-Type': 'application/json', ...options.headers };
     const response = await fetch(`${API_BASE_URL}${endpoint}`, { ...options, headers });
-    if (!response.ok) throw new Error(`API Error: ${response.status}`);
+    if (!response.ok) {
+        const problem = await response.json().catch(() => ({}));
+        throw new Error(problem.error || problem.message || `API Error: ${response.status}`);
+    }
     return await response.json();
 }
 
@@ -41,21 +44,30 @@ async function loadViolations() {
     }
 }
 
-async function loadViolationStats() {
+function loadViolationStats() {
+    const pending = violations.filter(v => !v.resolved).length;
+    const critical = violations.filter(v => v.severity === 'critical').length;
+    const total = violations.reduce((sum, v) => sum + Number(v.collectedAmount || 0), 0);
+    const day = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata' });
+    const today = day.format(new Date());
+    const collectedToday = violations.reduce((sum, v) =>
+        sum + (v.resolvedAt && day.format(new Date(v.resolvedAt)) === today ? Number(v.collectedAmount || 0) : 0), 0);
+    document.getElementById('stats-pending').textContent = pending;
+    document.getElementById('stats-critical').textContent = critical;
+    document.getElementById('stats-resolved').textContent = violations.length - pending;
+    document.getElementById('stats-revenue').textContent = '₹' + total.toLocaleString('en-IN');
+    document.getElementById('fines-today').textContent = '₹' + collectedToday.toLocaleString('en-IN');
+}
+
+async function openDeleteZoneModal(id) {
+    const zone = parkingZones.find(z => String(z.id) === String(id));
+    if (!zone || !confirm('Delete ' + zone.name + '?')) return;
     try {
-        const response = await fetch(`${API_BASE_URL}/violations/stats/summary`, {
-            headers: { 'Authorization': `Bearer ${localStorage.getItem('token')}` }
-        });
-        const result = await response.json();
-        if (result.success) {
-            const s = result.data.summary;
-            document.getElementById('stats-pending').textContent = s.pendingViolations || 0;
-            document.getElementById('stats-critical').textContent = s.criticalViolations || 0;
-            document.getElementById('stats-resolved').textContent = s.resolvedViolations || 0;
-            document.getElementById('stats-revenue').textContent = `₹${parseFloat(s.totalCollected || 0).toLocaleString()}`;
-        }
-    } catch (e) {
-        console.error('Stats load fail', e);
+        await fetchAPI('/zones/' + id, { method: 'DELETE', headers: { Authorization: 'Bearer ' + localStorage.getItem('token') } });
+        await loadParkingZones();
+        showToast('Zone deleted', 'success');
+    } catch (error) {
+        showToast(error.message, 'error');
     }
 }
 

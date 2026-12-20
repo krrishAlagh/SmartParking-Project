@@ -1,13 +1,11 @@
+const { writeTransaction, postAmount } = require('../utils/wallet');
 const { Wallet, WalletTransaction } = require('../models');
 const { successResponse } = require('../utils/response');
 const { NotFoundError } = require('../utils/CustomError');
 
 const getBalance = async (req, res, next) => {
   try {
-    let wallet = await Wallet.findOne({ where: { userId: req.user.id } });
-    if (!wallet) {
-      wallet = await Wallet.create({ userId: req.user.id, balance: 0 });
-    }
+    const [wallet] = await Wallet.findOrCreate({ where: { userId: req.user.id }, defaults: { balance: 0 } });
     successResponse(res, { balance: parseFloat(wallet.balance) });
   } catch (error) {
     next(error);
@@ -15,41 +13,18 @@ const getBalance = async (req, res, next) => {
 };
 
 const topUp = async (req, res, next) => {
+  let transaction;
   try {
     const { amount } = req.body;
-    
-    // Validate amount
-    if (!amount || parseFloat(amount) <= 0) {
-      return res.status(400).json({ success: false, message: 'Invalid amount' });
+    if (!/^\d{1,8}(\.\d{1,2})?$/.test(String(amount)) || Number(amount) <= 0) {
+      return res.status(400).json({ success: false, message: 'Enter a positive amount with up to two decimal places' });
     }
-    
-    let wallet = await Wallet.findOne({ where: { userId: req.user.id } });
-    if (!wallet) {
-      wallet = await Wallet.create({ userId: req.user.id, balance: 0 });
-    }
-    
-    // Calculate new balance
-    const newBalance = parseFloat(wallet.balance) + parseFloat(amount);
-    
-    // Update Balance
-    await wallet.update({ balance: newBalance });
-    
-    // Reload to get updated balance
-    await wallet.reload();
-    
-    // Create Transaction Record
-    await WalletTransaction.create({
-      userId: req.user.id,
-      walletId: wallet.id,
-      transactionType: 'credit',
-      amount: parseFloat(amount),
-      balanceAfter: parseFloat(wallet.balance),
-      description: 'Wallet Top Up via Online Payment',
-      referenceId: 'TXN' + Date.now()
-    });
-
-    successResponse(res, { balance: parseFloat(wallet.balance) }, 'Wallet topped up successfully');
+    transaction = await writeTransaction();
+    const balance = await postAmount(req.user.id, 'credit', Number(amount), 'Simulated wallet top-up', transaction);
+    await transaction.commit();
+    successResponse(res, { balance }, 'Wallet topped up successfully');
   } catch (error) {
+    if (transaction && !transaction.finished) await transaction.rollback();
     next(error);
   }
 };

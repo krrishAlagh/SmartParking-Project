@@ -10,7 +10,7 @@ require('dotenv').config({ path: path.resolve(__dirname, '../../.env') });
 const hasMysqlUrl = process.env.MYSQL_URL !== undefined;
 const isRailway = process.env.RAILWAY_ENVIRONMENT !== undefined;
 
-const requiredEnvVars = (hasMysqlUrl || isRailway)
+const requiredEnvVars = (hasMysqlUrl || isRailway || process.env.SQLITE_STORAGE)
   ? ['JWT_SECRET']  // MYSQL_URL or Railway auto-provides MySQL vars
   : ['DB_HOST', 'DB_PORT', 'DB_NAME', 'DB_USER', 'DB_PASSWORD', 'JWT_SECRET'];
 

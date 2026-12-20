@@ -2,8 +2,8 @@
 function updateHomeStats() {
     const totalSlots = parkingZones.reduce((acc, zone) => acc + (zone.totalCapacity || 0), 0);
     const totalZones = parkingZones.length;
-    updateStatTarget('home-stat-slots', totalSlots || 150);
-    updateStatTarget('home-stat-zones', totalZones || 12);
+    updateStatTarget('home-stat-slots', totalSlots);
+    updateStatTarget('home-stat-zones', totalZones);
 }
 
 function updateStatTarget(id, value) {
@@ -72,7 +72,7 @@ function renderViolationsList() {
     }
 
     container.innerHTML = activeViolations.map(v => {
-        const zone = parkingZones.find(z => z.id === v.zoneId);
+        const zone = v.zone || parkingZones.find(z => z.id === v.zoneId);
         const typeStr = v.severity === 'critical' ? 'OVER-CAPACITY' : 'LIMIT-WARNING';
         return `
             <div class=\"violation-item ${v.severity === 'critical' ? '' : 'warning'}\">
@@ -208,7 +208,7 @@ function renderViolationsTable() {
     }
 
     tbody.innerHTML = violations.map(v => {
-        const zone = parkingZones.find(z => z.id === v.zoneId);
+        const zone = v.zone || parkingZones.find(z => z.id === v.zoneId);
         const statusBadge = !v.resolved ? 'danger' : 'success';
         const severityBadge = v.severity === 'critical' ? 'danger' : 'warning';
 
@@ -219,10 +219,10 @@ function renderViolationsTable() {
                 <td><span class="badge ${severityBadge}">${v.severity}</span></td>
                 <td>${v.excessVehicles} Vehicles</td>
                 <td><strong style=\"color: #e53e3e;\">₹${v.penaltyAmount}</strong></td>
-                <td><span class=\"badge ${statusBadge}\">${!v.resolved ? 'PENDING' : 'RESOLVED'}</span></td>
+                <td><span class=\"badge ${statusBadge}\">${!v.resolved ? 'PENDING' : (Number(v.collectedAmount) > 0 ? 'PAID' : 'RESOLVED')}</span></td>
                 <td style=\"font-size: 12px; color: #64748b;\">${new Date(v.timestamp).toLocaleString()}</td>
                 <td>
-                    ${(currentUser && (currentUser.role === 'officer' || currentUser.role === 'admin')) ? `
+                    ${v.resolved ? '—' : (currentUser && (currentUser.role === 'officer' || currentUser.role === 'admin')) ? `
                     <button class="action-btn resolve" onclick="openResolveModal('${v.id}')" title="Resolve Violation">
                         <i class="fas fa-gavel"></i> Take Action
                     </button>` : `<span style="font-size: 11px; color: #718096;"><i class="fas fa-lock"></i> Restricted</span>`}
@@ -295,6 +295,7 @@ function openResolveModal(violationId) {
     const violation = violations.find(v => v.id == violationId);
     if (!violation) return;
 
+    document.querySelector('#resolve-modal form').reset();
     document.getElementById('resolve-violation-id').value = violationId;
     document.getElementById('resolve-code').textContent = `#${violationId}`;
     document.getElementById('resolve-modal').classList.add('active');

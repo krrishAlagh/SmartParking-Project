@@ -4,11 +4,11 @@ const isProduction = window.location.hostname !== 'localhost' && window.location
 
 // Production API - Using relative path thanks to Render proxy rule in _redirects
 const PRODUCTION_API_URL = '/api';
-const DEVELOPMENT_API_URL = 'http://localhost:5000/api';
+const DEVELOPMENT_API_URL = '/api';
 
 // Backend URL for OAuth redirects (must be full URL)
 const PRODUCTION_BACKEND_URL = 'https://smartparking-backend-production.up.railway.app';
-const DEVELOPMENT_BACKEND_URL = 'http://localhost:5000';
+const DEVELOPMENT_BACKEND_URL = window.location.origin;
 const BACKEND_URL = isProduction ? PRODUCTION_BACKEND_URL : DEVELOPMENT_BACKEND_URL;
 
 const API_BASE_URL = isProduction ? PRODUCTION_API_URL : DEVELOPMENT_API_URL;

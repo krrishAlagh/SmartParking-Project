@@ -28,7 +28,7 @@ const registerValidator = [
 ];
 
 const loginValidator = [
-  body('username')
+  body('username').if((value, { req }) => !req.body.email)
     .trim()
     .notEmpty()
     .withMessage('Email or username is required'),

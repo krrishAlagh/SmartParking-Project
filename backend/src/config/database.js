@@ -10,7 +10,14 @@ const config = require('./env');
 // Format: mysql://user:password@host:port/database
 let sequelize;
 
-if (process.env.MYSQL_URL) {
+if (process.env.SQLITE_STORAGE) {
+  sequelize = new Sequelize({
+    dialect: 'sqlite',
+    storage: require('path').resolve(__dirname, '../../', process.env.SQLITE_STORAGE),
+    logging: false,
+    define: { freezeTableName: true, timestamps: true, underscored: true },
+  });
+} else if (process.env.MYSQL_URL) {
   // Use Railway's MYSQL_URL for production
   console.log('🔗 Connecting to Railway MySQL using MYSQL_URL');
   // Mask password for logging if it's a string
@@ -56,7 +63,7 @@ if (process.env.MYSQL_URL) {
 } else {
   // Fallback to individual environment variables (for local development)
   console.log('🔗 Connecting using individual database credentials');
-  console.log('DEBUG DB Config:', config.database);
+
   sequelize = new Sequelize(
     config.database.name,
     config.database.user,

@@ -120,11 +120,16 @@ const resolveViolation = async (req, res, next) => {
     }
     
     // Update violation
-    await violation.update({
+    const status = req.body.status || 'resolved';
+    if (!['paid', 'resolved'].includes(status)) return errorResponse(res, 'Unknown resolution type', 400);
+    const [changed] = await Violation.update({
+      collectedAmount: status === 'paid' ? violation.penaltyAmount : 0,
       resolved: true,
       resolvedAt: new Date(),
-      notes: notes || ''
-    });
+      notes: notes || violation.notes
+    }, { where: { id, resolved: false } });
+    if (!changed) return errorResponse(res, 'Violation already resolved', 400);
+    await violation.reload();
     
     res.json({
       success: true,
@@ -210,15 +215,15 @@ const exportViolations = async (req, res, next) => {
     });
 
     // Define CSV header
-    let csv = 'ID,Zone Name,Severity,Excess Vehicles,Penalty Amount,Resolved,Timestamp,Notes\n';
+    let csv = 'ID,Zone Name,Severity,Excess Vehicles,Penalty Amount,Resolved,Timestamp,Notes,Collected Amount\n';
 
     // Add data rows
     violations.forEach(v => {
-      const zoneName = v.zone ? `"${v.zone.name}"` : 'N/A';
+      const zoneName = v.zone ? `"${v.zone.name.replace(/"/g, '""')}"` : 'N/A';
       const notes = v.notes ? `"${v.notes.replace(/"/g, '""')}"` : '';
       const timestamp = new Date(v.timestamp).toLocaleString();
       
-      csv += `${v.id},${zoneName},${v.severity},${v.excessVehicles},${v.penaltyAmount},${v.resolved ? 'Yes' : 'No'},"${timestamp}",${notes}\n`;
+      csv += `${v.id},${zoneName},${v.severity},${v.excessVehicles},${v.penaltyAmount},${v.resolved ? 'Yes' : 'No'},"${timestamp}",${notes},${v.collectedAmount ?? ''}\n`;
     });
 
     res.header('Content-Type', 'text/csv');

@@ -1,7 +1,7 @@
 // Map Functions
 function initHomeMap() {
     const homeMapContainer = document.getElementById('home-hero-map');
-    if (!homeMapContainer) return;
+    if (!homeMapContainer || typeof L === 'undefined' || homeMapContainer._leaflet_id) return;
 
     const homeMap = L.map('home-hero-map', {
         center: [28.6139, 77.2090],
@@ -37,6 +37,10 @@ function initHomeMap() {
 function initMap() {
     const mapContainer = document.getElementById('map');
     if (!mapContainer || map) return;
+    if (typeof L === 'undefined') {
+        mapContainer.textContent = 'Map unavailable offline. See the zone overview below.';
+        return;
+    }
 
     map = L.map('map', {
         minZoom: 10
@@ -104,7 +108,7 @@ let searchMarker = null;
 
 function handleMapSearch() {
     const input = document.getElementById('map-search');
-    if (!input) return;
+    if (!input || !map) return;
     
     const query = input.value.toLowerCase().trim();
     

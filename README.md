@@ -3,6 +3,10 @@
 
 A comprehensive, production-ready Smart Parking Management System with a robust Node.js backend and a modern, visually stunning frontend.
 
+## Run this local installation
+
+From the project folder run `npm start` with Node 24, then open http://127.0.0.1:5182. Local settings live in `backend/.env`. Parking records persist in `backend/smartpark.sqlite`. The seeded administrator login is `admin@smartparking.com` with password `admin123`. Maps and cloud integrations may require internet access.
+
 ## 🚀 Features
 
 ### Dashboard Features

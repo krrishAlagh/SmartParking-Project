@@ -3,74 +3,39 @@ const { successResponse } = require('../utils/response');
 const { ValidationError, NotFoundError, InsufficientFundsError } = require('../utils/CustomError');
 const { Op } = require('sequelize');
 
+const { writeTransaction, postAmount } = require('../utils/wallet');
+
 const createBooking = async (req, res, next) => {
-  const transaction = await sequelize.transaction();
+  let transaction;
   try {
-    const { zoneId, vehicleId, startTime, endTime, totalPrice } = req.body;
+    transaction = await writeTransaction();
+    const { zoneId, vehicleId, startTime, endTime } = req.body;
     const userId = req.user.id;
-
-    console.log('Creating booking with payload:', { zoneId, vehicleId, startTime, endTime, totalPrice, userId });
-
-    // Validate Vehicle
-    console.log('Step 1: Validating Vehicle...');
-    const vehicle = await Vehicle.findOne({ where: { id: vehicleId, userId } });
-    if (!vehicle) {
-        console.error('Vehicle validation failed: Vehicle not found or not owned by user');
-        throw new ValidationError('Invalid vehicle selected');
+    const [start, end] = timeRange(startTime, endTime);
+    if (start < new Date()) throw new ValidationError('Choose a future start time');
+    const vehicle = await Vehicle.findOne({ where: { id: vehicleId, userId }, transaction, lock: transaction.LOCK.UPDATE });
+    if (!vehicle) throw new ValidationError('Invalid vehicle selected');
+    const zone = await ParkingZone.findByPk(zoneId, { transaction, lock: transaction.LOCK.UPDATE });
+    if (!zone) throw new NotFoundError('Zone not found');
+    const overlap = overlapFilter(start, end);
+    if (await Booking.count({ where: { ...overlap, vehicleId }, transaction })) {
+      throw new ValidationError('This vehicle already has a booking at that time');
     }
-    console.log('Vehicle found:', vehicle.id);
-
-    // Find or create a slot for this zone
-    console.log('Step 2: Finding Slot...');
-    let slot = await ParkingSlot.findOne({ where: { zoneId } });
-    
+    const { availableSlots, reserved } = await availability(zone, start, end, transaction);
+    if (!availableSlots) throw new ValidationError('No bays available for this time');
+    const slots = await ParkingSlot.findAll({ where: { zoneId }, transaction });
+    const used = new Set(reserved.map(b => b.slotId));
+    let slot = slots.find(item => item.status === 'available' && !used.has(item.id));
     if (!slot) {
-      console.log('No slot found, creating new one for zone:', zoneId);
-      // Create a default slot for this zone if none exists
-      slot = await ParkingSlot.create({
-        zoneId: zoneId,
-        slotNumber: 'A1',
-        slotType: 'car',
-        status: 'available'
-      }, { transaction });
-      console.log('New slot created:', slot.id);
-    } else {
-        console.log('Existing slot found:', slot.id);
+      const labels = new Set(slots.map(item => item.slotNumber));
+      let number = 1;
+      while (labels.has('A' + number)) number++;
+      slot = await ParkingSlot.create({ zoneId, slotNumber: 'A' + number }, { transaction });
     }
-
-    // Handle Payment (Wallet) - if totalPrice provided
-    if (totalPrice && parseFloat(totalPrice) > 0) {
-      console.log('Step 3: Processing Wallet Payment of:', totalPrice);
-      const wallet = await Wallet.findOne({ where: { userId } });
-      if (!wallet) {
-          console.error('Wallet not found for user:', userId);
-          throw new NotFoundError('Wallet not found');
-      }
-      console.log('Wallet found, balance:', wallet.balance);
-      
-      if (parseFloat(wallet.balance) < parseFloat(totalPrice)) {
-        console.error('Insufficient funds. Required:', totalPrice, 'Available:', wallet.balance);
-        throw new InsufficientFundsError('Insufficient wallet balance. Please top up.');
-      }
-      await wallet.update({ balance: parseFloat(wallet.balance) - parseFloat(totalPrice) }, { transaction });
-      console.log('Wallet deducted successfully');
-    }
-
-    // Create Booking using database schema field names
-    console.log('Step 4: Creating Booking record...');
-    const booking = await Booking.create({
-      userId,
-      zoneId,
-      slotId: slot.id,
-      vehicleId,
-      bookingStart: startTime,
-      bookingEnd: endTime,
-      bookingType: 'hourly',
-      status: 'active',
-      totalPrice: totalPrice || 0
-    }, { transaction });
-    console.log('Booking created successfully:', booking.id);
-
+    const totalPrice = Math.round(Number(zone.hourlyRate) * Math.ceil((end - start) / 3600000) * 100) / 100;
+    const booking = await Booking.create({ userId, vehicleId, zoneId, slotId: slot.id,
+      bookingStart: start, bookingEnd: end, status: 'active', totalPrice }, { transaction });
+    await postAmount(userId, 'debit', totalPrice, 'Hourly booking #' + booking.id, transaction);
     await transaction.commit();
     
     successResponse(res, { 
@@ -81,7 +46,7 @@ const createBooking = async (req, res, next) => {
       } 
     }, 'Booking confirmed successfully');
   } catch (error) {
-    if (transaction) await transaction.rollback();
+    if (transaction) await transaction?.rollback();
     console.error('Booking error:', error);
     next(error);
   }
@@ -104,20 +69,31 @@ const getMyBookings = async (req, res, next) => {
   }
 };
 
+function timeRange(startTime, endTime) {
+  const start = new Date(startTime), end = new Date(endTime);
+  if (!startTime || !endTime || !(end > start)) throw new ValidationError('Invalid booking period');
+  return [start, end];
+}
+
+function overlapFilter(start, end) {
+  return { status: 'active', bookingStart: { [Op.lt]: end }, bookingEnd: { [Op.gt]: start } };
+}
+
+async function availability(zone, start, end, transaction) {
+  const reserved = await Booking.findAll({ where: { zoneId: zone.id, ...overlapFilter(start, end) }, transaction });
+  const unavailable = await ParkingSlot.count({ where: { zoneId: zone.id, status: 'maintenance' }, transaction });
+  const used = new Set(reserved.map(b => b.slotId)).size;
+  return { reserved, availableSlots: Math.max(0, zone.totalCapacity - zone.currentOccupancy - unavailable - used) };
+}
+
 const checkAvailability = async (req, res, next) => {
   try {
     const { zoneId, startTime, endTime } = req.query;
-    
+    const [start, end] = timeRange(startTime, endTime);
     const zone = await ParkingZone.findByPk(zoneId);
     if (!zone) throw new NotFoundError('Zone not found');
-
-    // Just return zone info - simplified availability check
-    successResponse(res, { 
-      availableSlots: zone.totalCapacity || 50, 
-      isAvailable: true,
-      zoneName: zone.name,
-      hourlyRate: zone.hourlyRate || 50
-    });
+    const { availableSlots } = await availability(zone, start, end);
+    successResponse(res, { availableSlots, isAvailable: availableSlots > 0, zoneName: zone.name, hourlyRate: zone.hourlyRate });
   } catch (error) {
     next(error);
   }
@@ -126,9 +102,10 @@ const checkAvailability = async (req, res, next) => {
 const { Subscription } = require('../models');
 
 const purchaseSubscription = async (req, res, next) => {
-  const transaction = await sequelize.transaction();
+  let transaction;
   try {
-    const { planType, zoneId, price } = req.body;
+    transaction = await writeTransaction();
+    const { planType, zoneId } = req.body;
     const userId = req.user.id;
 
     // Calculate dates
@@ -138,15 +115,10 @@ const purchaseSubscription = async (req, res, next) => {
     else if (planType === 'monthly') endDate.setDate(endDate.getDate() + 30);
     else throw new ValidationError('Invalid plan type');
 
-    // Handle Payment (Wallet)
-    const wallet = await Wallet.findOne({ where: { userId } });
-    if (!wallet || parseFloat(wallet.balance) < parseFloat(price)) {
-      throw new InsufficientFundsError('Insufficient wallet balance. Please top up.');
-    }
-    
-    // Deduct from wallet
-    await wallet.update({ balance: parseFloat(wallet.balance) - parseFloat(price) }, { transaction });
-
+    const zone = await ParkingZone.findByPk(zoneId, { transaction });
+    if (!zone) throw new NotFoundError('Zone not found');
+    const days = planType === 'monthly' ? 30 : 7;
+    const price = Math.round(Number(zone.hourlyRate) * 10 * days * 0.4);
     // Create Subscription
     const subscription = await Subscription.create({
       userId,
@@ -159,10 +131,11 @@ const purchaseSubscription = async (req, res, next) => {
       qrCode: `MCD-SUB-${Math.random().toString(36).substr(2, 9).toUpperCase()}`
     }, { transaction });
 
+    await postAmount(userId, 'debit', price, 'Parking pass #' + subscription.id, transaction);
     await transaction.commit();
     successResponse(res, { subscription }, 'Subscription purchased successfully');
   } catch (error) {
-    await transaction.rollback();
+    await transaction?.rollback();
     next(error);
   }
 };
@@ -247,10 +220,11 @@ const scanSubscription = async (req, res, next) => {
 // ... (previous code)
 
 const cancelSubscription = async (req, res, next) => {
-  const transaction = await sequelize.transaction();
+  let transaction;
   try {
+    transaction = await writeTransaction();
     const { id } = req.params;
-    const subscription = await Subscription.findOne({ where: { id, userId: req.user.id } });
+    const subscription = await Subscription.findOne({ where: { id, userId: req.user.id }, transaction, lock: transaction.LOCK.UPDATE });
 
     if (!subscription) {
         throw new NotFoundError('Subscription not found');
@@ -271,30 +245,10 @@ const cancelSubscription = async (req, res, next) => {
     }
 
     const price = parseFloat(subscription.price);
-    const refundAmount = price / 6; // Exactly 1/6th as per request
-
-    // Refund to wallet
-    const wallet = await Wallet.findOne({ where: { userId: req.user.id }, transaction });
-    if (wallet) {
-        await wallet.update({ balance: parseFloat(wallet.balance) + refundAmount }, { transaction });
-    }
-
-    // Update Subscription
-    await subscription.update({ status: 'cancelled' }, { transaction });
-
-    // Log Transaction
-    const { WalletTransaction } = require('../models');
-    await WalletTransaction.create({
-        walletId: wallet.id,
-        userId: req.user.id,
-        amount: refundAmount,
-        transactionType: 'refund',
-        balanceAfter: parseFloat(wallet.balance),
-        description: `1/6 Refund for Subscription #${subscription.id}`,
-        status: 'completed'
-    }, { transaction });
-
-    await transaction.commit();
+    const refundAmount = Math.round(price * 100 / 6) / 100;
+      await postAmount(req.user.id, 'refund', refundAmount, 'Refund for subscription #' + subscription.id, transaction);
+      await subscription.update({ status: 'cancelled' }, { transaction });
+      await transaction.commit();
 
     successResponse(res, { 
         subscription,
@@ -303,16 +257,17 @@ const cancelSubscription = async (req, res, next) => {
     });
 
   } catch (error) {
-    await transaction.rollback();
+    await transaction?.rollback();
     next(error);
   }
 };
 
 const cancelBooking = async (req, res, next) => {
-    const transaction = await sequelize.transaction();
+    let transaction;
     try {
+      transaction = await writeTransaction();
       const { id } = req.params;
-      const booking = await Booking.findOne({ where: { id, userId: req.user.id } });
+      const booking = await Booking.findOne({ where: { id, userId: req.user.id }, transaction, lock: transaction.LOCK.UPDATE });
   
       if (!booking) {
           throw new NotFoundError('Booking not found');
@@ -333,29 +288,9 @@ const cancelBooking = async (req, res, next) => {
       }
   
       const price = parseFloat(booking.totalPrice);
-      const refundAmount = price / 6; 
-  
-      // Refund to wallet
-      const wallet = await Wallet.findOne({ where: { userId: req.user.id }, transaction });
-      if (wallet) {
-          await wallet.update({ balance: parseFloat(wallet.balance) + refundAmount }, { transaction });
-      }
-  
-      // Update Status
+      const refundAmount = Math.round(price * 100 / 6) / 100;
+      await postAmount(req.user.id, 'refund', refundAmount, 'Refund for booking #' + booking.id, transaction);
       await booking.update({ status: 'cancelled' }, { transaction });
-  
-      // Log Transaction
-      const { WalletTransaction } = require('../models');
-      await WalletTransaction.create({
-          walletId: wallet.id,
-          userId: req.user.id,
-          amount: refundAmount,
-          transactionType: 'refund',
-          balanceAfter: parseFloat(wallet.balance),
-          description: `1/6 Refund for Booking #${booking.id}`,
-          status: 'completed'
-      }, { transaction });
-  
       await transaction.commit();
   
       successResponse(res, { 
@@ -365,7 +300,7 @@ const cancelBooking = async (req, res, next) => {
       });
   
     } catch (error) {
-      await transaction.rollback();
+      await transaction?.rollback();
       next(error);
     }
 };
